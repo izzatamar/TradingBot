@@ -1,0 +1,30 @@
+{
+  "profitable_found": true,
+  "n_winners": 1,
+  "winners": [
+    {
+      "run_id": "1cdc04c3-1ba4-4a73-9b8e-258f715aba17",
+      "strategy": "supertrend",
+      "params": {
+        "atr_period": 9,
+        "multiplier": 2.167364351433829,
+        "min_hold_bars": 54,
+        "long_only": true
+      },
+      "score": 1.3452899533471712,
+      "sharpe": 1.8043281332108396,
+      "cagr": 1.5635574995004644,
+      "max_dd": -0.22706054984847185,
+      "n_trades": 129,
+      "win_rate": 0.5116279069767442,
+      "passes": true
+    }
+  ],
+  "phases": [
+    {
+      "phase": "BTC-1h Quick (2023-2024)",
+      "n_evaluated": 7,
+      "n_winners": 1
+    }
+  ]
+}

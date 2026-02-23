@@ -49,11 +49,12 @@ class FundingRateBias(BaseStrategy):
             return pd.Series(0, index=data.index, dtype=int)
 
         window = params.get("zscore_window", 168)          # 1 week of 1h bars
-        long_threshold = params.get("long_threshold", -2.0)  # z-score below this → long
-        short_threshold = params.get("short_threshold", 2.0) # z-score above this → short
+        long_threshold = params.get("long_threshold", -2.0)  # z-score below this -> long
+        short_threshold = params.get("short_threshold", 2.0) # z-score above this -> short
         hold_bars = params.get("hold_bars", 8)               # hold for N bars then re-evaluate
         use_smoothing = params.get("use_smoothing", True)
         smooth_period = params.get("smooth_period", 3)
+        min_hold = params.get("min_hold_bars", 48)
 
         fr = data["funding_rate"].copy()
         if use_smoothing:
@@ -89,7 +90,9 @@ class FundingRateBias(BaseStrategy):
 
             signals.append(position)
 
-        return self._clean_signals(pd.Series(signals, index=data.index))
+        raw = pd.Series(signals, index=data.index, dtype=int)
+        raw = self._apply_min_hold(raw, min_hold)
+        return self._clean_signals(raw)
 
     def required_indicators(self) -> list[str]:
         return ["funding_rate", "funding_zscore"]
@@ -102,4 +105,5 @@ class FundingRateBias(BaseStrategy):
             "hold_bars":       ("int", 4, 48),
             "use_smoothing":   ("categorical", [True, False]),
             "smooth_period":   ("int", 2, 8),
+            "min_hold_bars":   ("int", 24, 72),
         }

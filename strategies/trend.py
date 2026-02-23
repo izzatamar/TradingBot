@@ -2,17 +2,15 @@
 strategies/trend.py — Trend-following strategies.
 
 Strategies:
-  1. EMACrossover   — fast/slow exponential moving average crossover
-  2. Supertrend     — ATR-based trend-following indicator
+  1. EMACrossover — fast/slow EMA crossover with ADX filter + min_hold
+  2. Supertrend   — ATR-based dynamic support/resistance + min_hold
 
-Both support long and short signals.
+min_hold_bars is the primary lever against fee-killing over-trading.
 """
 
 from __future__ import annotations
-
 from typing import Any
 
-import numpy as np
 import pandas as pd
 import ta
 
@@ -25,13 +23,15 @@ from .base import BaseStrategy
 
 class EMACrossover(BaseStrategy):
     """
-    Classic dual EMA trend strategy.
+    Dual EMA trend strategy with ADX strength filter.
 
-    Entry rules:
-      Long  → fast EMA crosses above slow EMA  (and optional ADX filter)
-      Short → fast EMA crosses below slow EMA
+    Signal logic:
+      - fast EMA > slow EMA AND ADX >= threshold → LONG
+      - fast EMA < slow EMA AND ADX >= threshold → SHORT
+      - ADX < threshold                          → FLAT
 
-    Optional RSI filter prevents entering into exhausted trends.
+    min_hold_bars prevents flipping more frequently than once per N bars,
+    which is the primary control over trade frequency and cumulative fees.
     """
 
     name = "ema_crossover"
@@ -39,76 +39,61 @@ class EMACrossover(BaseStrategy):
     def generate_signals(
         self, data: pd.DataFrame, params: dict[str, Any]
     ) -> pd.Series:
-        fast = params.get("fast_period", 12)
-        slow = params.get("slow_period", 26)
-        adx_threshold = params.get("adx_threshold", 20)
-        rsi_long_max = params.get("rsi_long_max", 70)
-        rsi_short_min = params.get("rsi_short_min", 30)
-        use_adx = params.get("use_adx", True)
-        use_rsi_filter = params.get("use_rsi_filter", False)
+        fast          = params.get("fast_period", 21)
+        slow          = params.get("slow_period", 55)
+        adx_period    = params.get("adx_period", 14)
+        adx_threshold = params.get("adx_threshold", 20.0)
+        use_adx       = params.get("use_adx", True)
+        min_hold      = params.get("min_hold_bars", 48)
+        long_only     = params.get("long_only", False)
 
         close = data["close"]
 
         ema_fast = ta.trend.EMAIndicator(close=close, window=fast).ema_indicator()
         ema_slow = ta.trend.EMAIndicator(close=close, window=slow).ema_indicator()
+        adx = ta.trend.ADXIndicator(
+            high=data["high"], low=data["low"], close=close, window=adx_period
+        ).adx() if use_adx else None
 
-        # ADX trend-strength filter
-        adx = None
-        if use_adx:
-            adx = ta.trend.ADXIndicator(
-                high=data["high"], low=data["low"], close=close, window=14
-            ).adx()
-
-        # Optional RSI overbought/oversold filter
-        rsi = None
-        if use_rsi_filter:
-            rsi = ta.momentum.RSIIndicator(close=close, window=14).rsi()
-
-        # Raw crossover signal: 1 = long, -1 = short, 0 = no change
-        position = pd.Series(0, index=data.index, dtype=int)
-        above = ema_fast > ema_slow
-
-        # Carry the last position state forward (trend-following: stay in)
-        current_pos = 0
         signals = []
+        pos = 0
+
         for i in range(len(data)):
-            ab = above.iloc[i]
-            if pd.isna(ab):
+            ef = ema_fast.iloc[i]
+            es = ema_slow.iloc[i]
+            if pd.isna(ef) or pd.isna(es):
                 signals.append(0)
                 continue
 
-            desired = 1 if ab else -1
+            desired = 1 if ef > es else -1
+            if long_only and desired == -1:
+                desired = 0
 
-            # ADX gate
-            if use_adx and adx is not None and not pd.isna(adx.iloc[i]):
-                if adx.iloc[i] < adx_threshold:
+            # ADX gate: go flat when there is no trend
+            if use_adx and adx is not None:
+                adx_val = adx.iloc[i]
+                if not pd.isna(adx_val) and adx_val < adx_threshold:
                     desired = 0
 
-            # RSI gate
-            if use_rsi_filter and rsi is not None and not pd.isna(rsi.iloc[i]):
-                if desired == 1 and rsi.iloc[i] > rsi_long_max:
-                    desired = 0
-                elif desired == -1 and rsi.iloc[i] < rsi_short_min:
-                    desired = 0
+            pos = desired
+            signals.append(pos)
 
-            current_pos = desired if desired != 0 else current_pos
-            signals.append(current_pos if desired != 0 else current_pos)
-
-        position = pd.Series(signals, index=data.index, dtype=int)
-        return self._clean_signals(position)
+        raw = pd.Series(signals, index=data.index, dtype=int)
+        raw = self._apply_min_hold(raw, min_hold)
+        return self._clean_signals(raw)
 
     def required_indicators(self) -> list[str]:
-        return ["ema_fast", "ema_slow", "adx", "rsi"]
+        return ["ema_fast", "ema_slow", "adx"]
 
     def parameter_space(self) -> dict[str, Any]:
         return {
-            "fast_period":    ("int", 5, 50),
-            "slow_period":    ("int", 20, 200),
-            "adx_threshold":  ("float", 10.0, 35.0),
-            "rsi_long_max":   ("float", 60.0, 80.0),
-            "rsi_short_min":  ("float", 20.0, 40.0),
+            "fast_period":    ("int",   10,   80),
+            "slow_period":    ("int",   50,  300),
+            "adx_period":     ("int",   10,   20),
+            "adx_threshold":  ("float", 15.0, 35.0),
             "use_adx":        ("categorical", [True, False]),
-            "use_rsi_filter": ("categorical", [True, False]),
+            "min_hold_bars":  ("int",   24,  72),
+            "long_only":      ("categorical", [True, False]),
         }
 
 
@@ -116,55 +101,35 @@ class EMACrossover(BaseStrategy):
 # 2. Supertrend
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _compute_supertrend(
-    high: pd.Series,
-    low: pd.Series,
-    close: pd.Series,
-    atr_period: int = 14,
-    multiplier: float = 3.0,
-) -> pd.Series:
+def _compute_supertrend(high, low, close, atr_period=14, multiplier=3.0):
     """
-    Compute Supertrend direction series.
-
-    Returns pd.Series with values:
-        1  → price is above Supertrend line (uptrend → long)
-       -1  → price is below Supertrend line (downtrend → short)
+    Supertrend indicator.  Returns pd.Series of 1 (uptrend) / -1 (downtrend).
     """
     atr = ta.volatility.AverageTrueRange(
         high=high, low=low, close=close, window=atr_period
     ).average_true_range()
 
-    hl2 = (high + low) / 2.0
+    hl2         = (high + low) / 2.0
     basic_upper = hl2 + multiplier * atr
     basic_lower = hl2 - multiplier * atr
 
-    n = len(close)
-    upper = basic_upper.copy()
-    lower = basic_lower.copy()
-    st = pd.Series(0.0, index=close.index)
+    n         = len(close)
+    upper     = basic_upper.copy()
+    lower     = basic_lower.copy()
+    st        = pd.Series(0.0, index=close.index)
     direction = pd.Series(1, index=close.index, dtype=int)
 
     for i in range(1, n):
-        prev_upper = upper.iloc[i - 1]
-        prev_lower = lower.iloc[i - 1]
-        cur_upper = basic_upper.iloc[i]
-        cur_lower = basic_lower.iloc[i]
-        prev_close = close.iloc[i - 1]
+        pu = upper.iloc[i - 1]
+        pl = lower.iloc[i - 1]
+        cu = basic_upper.iloc[i]
+        cl = basic_lower.iloc[i]
+        pc = close.iloc[i - 1]
 
-        # Final upper band
-        if cur_upper < prev_upper or prev_close > prev_upper:
-            upper.iloc[i] = cur_upper
-        else:
-            upper.iloc[i] = prev_upper
-
-        # Final lower band
-        if cur_lower > prev_lower or prev_close < prev_lower:
-            lower.iloc[i] = cur_lower
-        else:
-            lower.iloc[i] = prev_lower
+        upper.iloc[i] = cu if (cu < pu or pc > pu) else pu
+        lower.iloc[i] = cl if (cl > pl or pc < pl) else pl
 
         prev_st = st.iloc[i - 1]
-
         if prev_st == upper.iloc[i - 1]:
             if close.iloc[i] <= upper.iloc[i]:
                 st.iloc[i] = upper.iloc[i]
@@ -185,10 +150,10 @@ def _compute_supertrend(
 
 class Supertrend(BaseStrategy):
     """
-    ATR-based Supertrend trend-following strategy.
+    ATR-based Supertrend: trades in the direction of the dynamic trend line.
 
-    Long  → price crosses above Supertrend line
-    Short → price crosses below Supertrend line
+    Naturally produces fewer trades than EMA crossover because the band has
+    memory — it only flips when price convincingly crosses to the other side.
     """
 
     name = "supertrend"
@@ -196,24 +161,20 @@ class Supertrend(BaseStrategy):
     def generate_signals(
         self, data: pd.DataFrame, params: dict[str, Any]
     ) -> pd.Series:
-        atr_period = params.get("atr_period", 10)
+        atr_period = params.get("atr_period", 14)
         multiplier = params.get("multiplier", 3.0)
-        confirm_bars = params.get("confirm_bars", 1)  # bars direction must hold
+        min_hold   = params.get("min_hold_bars", 48)
+        long_only  = params.get("long_only", False)
 
         direction = _compute_supertrend(
             data["high"], data["low"], data["close"],
             atr_period=atr_period, multiplier=multiplier,
         )
 
-        if confirm_bars > 1:
-            # Require 'confirm_bars' consecutive bars in same direction
-            confirmed = direction.copy()
-            for i in range(confirm_bars - 1, len(direction)):
-                window = direction.iloc[i - confirm_bars + 1 : i + 1]
-                if window.nunique() > 1:
-                    confirmed.iloc[i] = 0  # mixed → stay flat
-            direction = confirmed
+        if long_only:
+            direction = direction.clip(lower=0)
 
+        direction = self._apply_min_hold(direction, min_hold)
         return self._clean_signals(direction)
 
     def required_indicators(self) -> list[str]:
@@ -221,7 +182,8 @@ class Supertrend(BaseStrategy):
 
     def parameter_space(self) -> dict[str, Any]:
         return {
-            "atr_period":    ("int", 7, 21),
-            "multiplier":    ("float", 2.0, 5.0),
-            "confirm_bars":  ("int", 1, 3),
+            "atr_period":    ("int",   7,   28),
+            "multiplier":    ("float", 2.0,  5.0),
+            "min_hold_bars": ("int",   24,  72),
+            "long_only":     ("categorical", [True, False]),
         }

@@ -1,13 +1,8 @@
 """
-strategies/volatility.py — Volatility breakout strategy.
-
-Strategy:
-  ATRBreakout — price breaks beyond ATR-based bands from a reference level.
-  Captures momentum after periods of compression.
+strategies/volatility.py — ATR volatility breakout with min_hold.
 """
 
 from __future__ import annotations
-
 from typing import Any
 
 import pandas as pd
@@ -20,55 +15,41 @@ class ATRBreakout(BaseStrategy):
     """
     ATR Volatility Breakout.
 
-    Concept:
-      Compute a rolling reference (midpoint = SMA of close).
-      Upper band = midpoint + atr_mult * ATR
-      Lower band = midpoint - atr_mult * ATR
-
-      Long  → close breaks above upper band after a quiet period
-      Short → close breaks below lower band after a quiet period
-
-    Quiet period filter: only enter if average ATR over the last
-    lookback bars was below a percentile threshold (low-volatility regime).
-    This captures squeeze breakouts.
-
-    Exit: trailing stop or when price re-enters the band.
+    Enters when price breaks out of an ATR band built around a rolling SMA.
+    The 'quiet period' filter ensures we only enter after low-volatility
+    compression — catching genuine breakouts rather than noisy whipsaws.
     """
 
     name = "atr_breakout"
 
-    def generate_signals(
-        self, data: pd.DataFrame, params: dict[str, Any]
-    ) -> pd.Series:
-        atr_period = params.get("atr_period", 14)
-        atr_mult = params.get("atr_mult", 2.0)
-        ref_period = params.get("ref_period", 20)
-        require_quiet = params.get("require_quiet", True)
-        quiet_percentile = params.get("quiet_percentile", 40.0)  # ATR below N-th pct
-        exit_on_reenter = params.get("exit_on_reenter", True)
+    def generate_signals(self, data: pd.DataFrame, params: dict[str, Any]) -> pd.Series:
+        atr_period       = params.get("atr_period", 14)
+        atr_mult         = params.get("atr_mult", 2.0)
+        ref_period       = params.get("ref_period", 20)
+        require_quiet    = params.get("require_quiet", True)
+        quiet_percentile = params.get("quiet_percentile", 40.0)
+        exit_on_reenter  = params.get("exit_on_reenter", True)
+        min_hold         = params.get("min_hold_bars", 48)
 
         close = data["close"]
-        high = data["high"]
-        low = data["low"]
+        high  = data["high"]
+        low   = data["low"]
 
-        atr = ta.volatility.AverageTrueRange(
+        atr     = ta.volatility.AverageTrueRange(
             high=high, low=low, close=close, window=atr_period
         ).average_true_range()
-
-        ref = ta.trend.SMAIndicator(close=close, window=ref_period).sma_indicator()
-        upper = ref + atr_mult * atr
-        lower = ref - atr_mult * atr
-
-        # Rolling ATR percentile for "quiet" detection
+        ref     = ta.trend.SMAIndicator(close=close, window=ref_period).sma_indicator()
+        upper   = ref + atr_mult * atr
+        lower   = ref - atr_mult * atr
         atr_pct = atr.rolling(100).rank(pct=True) * 100
 
-        signals = []
+        signals  = []
         position = 0
 
         for i in range(len(data)):
-            c = close.iloc[i]
-            u = upper.iloc[i]
-            l = lower.iloc[i]
+            c  = close.iloc[i]
+            u  = upper.iloc[i]
+            l  = lower.iloc[i]
             ap = atr_pct.iloc[i]
 
             if pd.isna(u) or pd.isna(l):
@@ -91,17 +72,20 @@ class ATRBreakout(BaseStrategy):
 
             signals.append(position)
 
-        return self._clean_signals(pd.Series(signals, index=data.index))
+        raw = pd.Series(signals, index=data.index, dtype=int)
+        raw = self._apply_min_hold(raw, min_hold)
+        return self._clean_signals(raw)
 
     def required_indicators(self) -> list[str]:
-        return ["atr", "sma_ref", "atr_upper_band", "atr_lower_band"]
+        return ["atr", "sma_ref", "atr_upper", "atr_lower"]
 
     def parameter_space(self) -> dict[str, Any]:
         return {
-            "atr_period":       ("int", 7, 28),
+            "atr_period":       ("int",   7,  28),
             "atr_mult":         ("float", 1.0, 4.0),
-            "ref_period":       ("int", 10, 50),
+            "ref_period":       ("int",   10,  60),
             "require_quiet":    ("categorical", [True, False]),
             "quiet_percentile": ("float", 20.0, 60.0),
             "exit_on_reenter":  ("categorical", [True, False]),
+            "min_hold_bars":    ("int",   24, 72),
         }

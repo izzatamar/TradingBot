@@ -92,6 +92,32 @@ class BaseStrategy(ABC):
         return signals.fillna(0).clip(-1, 1).astype(int)
 
     @staticmethod
+    def _apply_min_hold(signals: pd.Series, min_hold: int) -> pd.Series:
+        """
+        Throttle position changes so we never flip sooner than min_hold bars
+        after the previous change.  Primary defence against fee-destroying
+        over-trading.  Example: min_hold=24 on 1h data = at most 1 trade/day.
+        """
+        if min_hold <= 1:
+            return signals
+
+        vals = signals.values.copy().astype(int)
+        n = len(vals)
+        last_change = -(min_hold + 1)   # allow first trade immediately
+        current_pos = 0
+
+        for i in range(n):
+            desired = int(vals[i])
+            if desired != current_pos:
+                if i - last_change >= min_hold:
+                    current_pos = desired
+                    last_change = i
+                else:
+                    vals[i] = current_pos   # too soon — hold current position
+
+        return pd.Series(vals, index=signals.index, dtype=int)
+
+    @staticmethod
     def _crossover(fast: pd.Series, slow: pd.Series) -> pd.Series:
         """Return 1 where fast crosses above slow, -1 where it crosses below."""
         above = (fast > slow).astype(int)

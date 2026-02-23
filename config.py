@@ -48,9 +48,9 @@ SLIPPAGE_BPS = 2                # 2 basis points additional slippage
 FUNDING_RATE_DEFAULT = 0.0001   # 0.01% per 8-hour period (historical average)
 
 # ── Risk management defaults ───────────────────────────────────────────────────
-DEFAULT_STOP_LOSS = 0.02        # 2% from entry
-DEFAULT_TAKE_PROFIT = 0.04      # 4% from entry (2:1 RR)
-DEFAULT_TRAILING_STOP = 0.015   # 1.5% trail
+DEFAULT_STOP_LOSS = None         # Disabled — strategy exit signals control position
+DEFAULT_TAKE_PROFIT = None       # Disabled — strategy exit signals control position
+DEFAULT_TRAILING_STOP = None     # Disabled — strategy exit signals control position
 MAX_DAILY_DRAWDOWN = 0.05       # 5% intraday circuit-breaker
 MAINTENANCE_MARGIN = 0.004      # 0.4% maintenance margin ratio (Binance standard)
 
@@ -67,7 +67,7 @@ MAX_TRADE_CONCENTRATION = 0.50  # If top 5% trades > 50% of PnL → reject
 
 # ── Optimization ──────────────────────────────────────────────────────────────
 OPTUNA_N_TRIALS = 50            # Trials per strategy per walk-forward window
-OPTUNA_TIMEOUT = 120            # Seconds per study (safety cap)
+OPTUNA_TIMEOUT = 1800           # Seconds per study (30 min cap — n_trials is primary constraint)
 
 # Composite score weights
 SCORE_SHARPE_W = 0.40

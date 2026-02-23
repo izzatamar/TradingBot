@@ -94,9 +94,9 @@ bt_cfg = BacktestConfig(
     initial_capital=10_000,
     leverage=3,
     timeframe="1h",
-    stop_loss_pct=0.02,
-    take_profit_pct=0.04,
-    trailing_stop_pct=0.015,
+    stop_loss_pct=None,       # no hard stops — strategy exit signals control position
+    take_profit_pct=None,
+    trailing_stop_pct=None,
 )
 backtester = Backtester(bt_cfg)
 perf       = PerformanceMetrics(timeframe="1h")

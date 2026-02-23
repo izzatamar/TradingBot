@@ -103,7 +103,7 @@ class StrategyOptimizer:
 
         study = optuna.create_study(
             direction="maximize",
-            sampler=optuna.samplers.TPESampler(seed=42),
+            sampler=optuna.samplers.TPESampler(seed=None),   # random seed for exploration diversity
             pruner=optuna.pruners.MedianPruner(n_warmup_steps=5),
         )
         study.optimize(
